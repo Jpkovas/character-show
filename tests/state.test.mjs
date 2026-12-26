@@ -177,7 +177,7 @@ test("layout sync preserves local overrides when revision is current", () => {
 
 test("speaker revision invalidates local speaker override", () => {
   const stage = markStageSpeakerChanged({
-    ...upsertParticipant(undefined, { id: "Actor.a", name: "A" }),
+    participants: [{ id: "Actor.a" }, { id: "Actor.b" }],
     speakerId: "Actor.a"
   });
   const local = normalizeLocalState({ localSpeakerId: "Actor.b" });

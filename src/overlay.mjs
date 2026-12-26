@@ -310,14 +310,16 @@ export class CharacterShowOverlay {
       if (card.classList.contains("is-dragging")) continue;
       const layout = cardLayoutPosition(card, viewport);
       if (layout.left === null || layout.top === null) continue;
-      const rect = {
-        left: layout.left,
-        top: layout.top,
-        right: layout.left + card.offsetWidth,
-        bottom: layout.top + card.offsetHeight,
-        width: card.offsetWidth,
-        height: card.offsetHeight
-      };
+      const width = card.offsetWidth;
+      const height = card.offsetHeight;
+      const left = clampPosition(layout.left, 0, viewport.width - width);
+      const top = clampPosition(layout.top, 0, viewport.height - height);
+      if (left !== layout.left || top !== layout.top) {
+        card.style.left = `${left}px`;
+        card.style.top = `${top}px`;
+        adjusted = true;
+      }
+      const rect = { left, top, right: left + width, bottom: top + height, width, height };
 
       const blockers = [...baseBlockers, ...placed];
       if (!blockers.some((blocker) => rectanglesOverlap(rect, blocker, 0))) {
@@ -403,19 +405,20 @@ export class CharacterShowOverlay {
   renderControls(stageState, localState) {
     if (!this.store.showControls) return "";
 
-    if (localState.controlsCollapsed) {
-      const minimizeKey = localState.stageMinimized ? "CHARACTER_SHOW.controls.restoreAll" : "CHARACTER_SHOW.controls.minimizeAll";
-      const canEditGlobal = game.user?.isGM;
-      const arrangeMenu = stageState.participants.length && this.canUserAdjustParticipant()
-        ? this.renderArrangeMenu({ compact: true })
-        : "";
-      const resizeButtons = canEditGlobal && stageState.participants.length
-        ? `
-          ${this.renderControlButton("resize-all-down", "CHARACTER_SHOW.controls.resizeAllDown", "fa-minus", { compact: true })}
-          ${this.renderControlButton("resize-all-up", "CHARACTER_SHOW.controls.resizeAllUp", "fa-plus", { compact: true })}
-        `
-        : "";
+    const compact = localState.controlsCollapsed;
+    const canEditGlobal = game.user?.isGM;
+    const minimizeKey = localState.stageMinimized ? "CHARACTER_SHOW.controls.restoreAll" : "CHARACTER_SHOW.controls.minimizeAll";
+    const arrangeMenu = stageState.participants.length && this.canUserAdjustParticipant()
+      ? this.renderArrangeMenu({ compact })
+      : "";
+    const resizeButtons = canEditGlobal && stageState.participants.length && !localState.stageMinimized
+      ? `
+        ${this.renderControlButton("resize-all-down", "CHARACTER_SHOW.controls.resizeAllDown", "fa-minus", { compact })}
+        ${this.renderControlButton("resize-all-up", "CHARACTER_SHOW.controls.resizeAllUp", "fa-plus", { compact })}
+      `
+      : "";
 
+    if (compact) {
       return `
         <nav class="character-show-controls is-minimized" data-controls>
           <strong class="character-show-brand is-icon-only" title="${escapeAttribute(this.localize("CHARACTER_SHOW.ui.stage"))}" aria-label="${escapeAttribute(this.localize("CHARACTER_SHOW.ui.stage"))}">
@@ -431,24 +434,14 @@ export class CharacterShowOverlay {
       `;
     }
 
-    const canEditGlobal = game.user?.isGM;
     const clearButton = canEditGlobal
       ? this.renderControlButton("clear", "CHARACTER_SHOW.controls.clear", "fa-trash")
       : "";
     const normalizeButton = canEditGlobal && stageState.participants.length
       ? this.renderControlButton("normalize-sizes", "CHARACTER_SHOW.controls.normalizeSizes", "fa-ruler-combined")
       : "";
-    const resizeButtons = canEditGlobal && stageState.participants.length
-      ? `
-        ${this.renderControlButton("resize-all-down", "CHARACTER_SHOW.controls.resizeAllDown", "fa-minus")}
-        ${this.renderControlButton("resize-all-up", "CHARACTER_SHOW.controls.resizeAllUp", "fa-plus")}
-      `
-      : "";
-    const arrangeMenu = stageState.participants.length && this.canUserAdjustParticipant()
-      ? this.renderArrangeMenu()
-      : "";
-    const namesKey = this.areNamesVisible(stageState, localState) ? "CHARACTER_SHOW.controls.namesOff" : "CHARACTER_SHOW.controls.namesOn";
-    const minimizeKey = localState.stageMinimized ? "CHARACTER_SHOW.controls.restoreAll" : "CHARACTER_SHOW.controls.minimizeAll";
+    const namesVisible = this.areNamesVisible(stageState, localState);
+    const namesKey = namesVisible ? "CHARACTER_SHOW.controls.namesOff" : "CHARACTER_SHOW.controls.namesOn";
 
     return `
       <nav class="character-show-controls" data-controls>
@@ -463,7 +456,7 @@ export class CharacterShowOverlay {
           ${resizeButtons}
         </div>
         <div class="character-show-control-group">
-          ${canEditGlobal ? this.renderControlButton("toggle-names", namesKey, this.areNamesVisible(stageState, localState) ? "fa-eye-slash" : "fa-eye") : ""}
+          ${canEditGlobal ? this.renderControlButton("toggle-names", namesKey, namesVisible ? "fa-eye-slash" : "fa-eye") : ""}
           ${this.renderControlButton("toggle-snap", "CHARACTER_SHOW.controls.snapToGrid", "fa-magnet", { active: localState.snapToGrid })}
           ${stageState.participants.length ? this.renderControlButton("toggle-stage-minimized", minimizeKey, localState.stageMinimized ? "fa-window-restore" : "fa-compress") : ""}
           ${this.renderControlButton("toggle-collapse", "CHARACTER_SHOW.controls.collapseToolbar", "fa-chevron-up")}
@@ -668,13 +661,10 @@ export class CharacterShowOverlay {
       if (!button) return;
       const action = button.dataset.action;
 
-      if (action === "clear") return this.setSharedStage({ ...this.store.stage, participants: [], speakerId: null });
+      if (action === "clear") return this.setStageLayout({ ...this.store.stage, participants: [], speakerId: null });
       if (action === "normalize-sizes") return this.normalizeVisibleParticipantSizes();
       if (action === "resize-all-down") return this.resizeAllParticipants(-GLOBAL_RESIZE_STEP);
       if (action === "resize-all-up") return this.resizeAllParticipants(GLOBAL_RESIZE_STEP);
-      if (action === "resize-selection-down") return this.resizeSelectedParticipants(-GLOBAL_RESIZE_STEP);
-      if (action === "resize-selection-up") return this.resizeSelectedParticipants(GLOBAL_RESIZE_STEP);
-      if (action === "clear-selection") return this.clearSelection();
       if (action === "toggle-arrange-menu") return this.setArrangeMenuOpen(!this.arrangeMenuOpen);
       if (action === "arrange-row") {
         this.setArrangeMenuOpen(false);
@@ -707,7 +697,7 @@ export class CharacterShowOverlay {
   attachParticipantEvents() {
     for (const card of this.root.querySelectorAll("[data-participant-id]")) {
       const id = card.dataset.participantId;
-      card.addEventListener("pointerdown", (event) => this.startCardDrag(event, card, id));
+      card.addEventListener("pointerdown", (event) => this.startCardDrag(event, id));
       card.addEventListener("click", (event) => this.handleCardClick(event, id));
     }
 
@@ -724,11 +714,7 @@ export class CharacterShowOverlay {
       const id = button.dataset.miniParticipantId;
       const participant = this.store.stage.participants.find((entry) => entry.id === id);
       if (!participant) return;
-      if (game.user?.isGM) return this.setStageSpeaker(this.store.stage.speakerId === id ? null : id);
-      if (!(await this.canPlayerSetSpeaker(participant))) {
-        return ui.notifications?.warn(game.i18n.localize("CHARACTER_SHOW.notifications.speakerNotOwned"));
-      }
-      return this.store.setLocal({ ...this.store.local, localSpeakerId: this.store.local.localSpeakerId === id ? null : id });
+      return this.toggleSpeaker(participant);
     });
   }
 
@@ -770,13 +756,7 @@ export class CharacterShowOverlay {
     const participant = this.store.stage.participants.find((entry) => entry.id === id);
     if (!participant) return;
 
-    if (action === "speaker") {
-      if (game.user?.isGM) return this.setStageSpeaker(this.store.stage.speakerId === id ? null : id);
-      if (!(await this.canPlayerSetSpeaker(participant))) {
-        return ui.notifications?.warn(game.i18n.localize("CHARACTER_SHOW.notifications.speakerNotOwned"));
-      }
-      return this.store.setLocal({ ...this.store.local, localSpeakerId: this.store.local.localSpeakerId === id ? null : id });
-    }
+    if (action === "speaker") return this.toggleSpeaker(participant);
 
     if (action === "toggle-select") return this.toggleParticipantSelection(id);
     if (action === "reset-card") return this.store.setLocal(clearLocalParticipant(this.store.local, id));
@@ -785,14 +765,14 @@ export class CharacterShowOverlay {
     if (!game.user?.isGM) return ui.notifications?.warn(game.i18n.localize("CHARACTER_SHOW.notifications.gmOnly"));
 
     if (action === "toggle-name") {
-      const next = !participant.showName;
+      const next = !getEffectiveParticipant(participant, this.store.local).showName;
       return this.setParticipantNameVisibility(id, next);
     }
     if (action === "flip") return this.updateParticipantOrganization(id, { flipped: !getEffectiveParticipant(participant, this.store.local).flipped });
-    if (action === "remove") return this.setSharedStage(removeParticipant(this.store.stage, id));
+    if (action === "remove") return this.setStageLayout(removeParticipant(this.store.stage, id));
   }
 
-  startCardDrag(event, card, id) {
+  startCardDrag(event, id) {
     if (!this.canStartDrag(event)) return;
     if (event.target.closest(".character-show-card-tools")) return;
     if (event.shiftKey) return;
@@ -801,12 +781,10 @@ export class CharacterShowOverlay {
 
     const dragIds = this.getDragParticipantIds(id);
     const dragItems = this.getDragItems(dragIds);
-    if (!dragItems.length) return;
-    const primary = dragItems.find((entry) => entry.id === id);
-    if (!primary) return;
+    if (!dragItems.some((entry) => entry.id === id)) return;
 
     const start = { x: event.clientX, y: event.clientY };
-    const viewport = { width: window.innerWidth || document.documentElement.clientWidth, height: window.innerHeight || document.documentElement.clientHeight };
+    const viewport = currentViewport();
     const startPositions = new Map(dragItems.map((entry) => [entry.id, { x: entry.effective.x, y: entry.effective.y }]));
     let moved = false;
     for (const item of dragItems) item.card.classList.add("is-dragging");
@@ -820,6 +798,7 @@ export class CharacterShowOverlay {
       const deltaX = moveEvent.clientX - start.x;
       const deltaY = moveEvent.clientY - start.y;
       moved = moved || Math.abs(deltaX) > 4 || Math.abs(deltaY) > 4;
+      if (!moved) return;
       const positions = this.resolveGroupDragPositions(dragItems, deltaX, deltaY, viewport, dragMetrics, id);
       for (const item of dragItems) {
         const position = positions.get(item.id);
@@ -836,20 +815,19 @@ export class CharacterShowOverlay {
 
     const onUp = async (upEvent) => {
       finish();
+      if (!moved) return;
       const deltaX = upEvent.clientX - start.x;
       const deltaY = upEvent.clientY - start.y;
       const proposedPositions = this.resolveGroupDragPositions(dragItems, deltaX, deltaY, viewport, dragMetrics, id);
       const positions = this.resolveGroupDropPositions(dragItems, proposedPositions, viewport, dragMetrics, startPositions);
-      if (moved) {
-        this.suppressedClickId = id;
-        clearTimeout(this._suppressedClickTimer);
-        this._suppressedClickTimer = setTimeout(() => {
-          if (this.suppressedClickId === id) this.suppressedClickId = null;
-        }, 120);
-      }
+      this.suppressedClickId = id;
+      clearTimeout(this._suppressedClickTimer);
+      this._suppressedClickTimer = setTimeout(() => {
+        if (this.suppressedClickId === id) this.suppressedClickId = null;
+      }, 120);
       const updates = new Map();
       for (const [participantId, position] of positions) updates.set(participantId, { ...position });
-      if (moved) this.raiseParticipants(updates, dragIds);
+      this.raiseParticipants(updates, dragIds);
       await this.updateParticipantOrganizations(updates);
     };
 
@@ -977,10 +955,7 @@ export class CharacterShowOverlay {
       };
     });
 
-    const viewport = {
-      width: window.innerWidth || document.documentElement.clientWidth || 1,
-      height: window.innerHeight || document.documentElement.clientHeight || 1
-    };
+    const viewport = currentViewport();
     const positioned = buildArrangement(layout, items, viewport);
     const controlsRect = this.root.querySelector("[data-controls]")?.getBoundingClientRect();
     const blockers = [...(controlsRect ? [controlsRect] : []), ...getFoundryUiBlockerRects()];
@@ -1101,8 +1076,8 @@ export class CharacterShowOverlay {
       return {
         id: item.id,
         rect: baseRect
-          ? projectedRectFromPosition(baseRect, position, viewport)
-          : projectedMoveRect(item.card, position)
+          ? rectFromPositionAndSize(position, baseRect, viewport)
+          : rectFromPositionAndSize(position, item.card.getBoundingClientRect(), currentViewport())
       };
     });
 
@@ -1125,14 +1100,7 @@ export class CharacterShowOverlay {
     if (metrics?.controlsRect) blockers.push(metrics.controlsRect);
     if (metrics) return blockers;
 
-    const ids = new Set(items.map((item) => item.id));
-    for (const card of this.root.querySelectorAll("[data-participant-id]")) {
-      if (!ids.has(card.dataset.participantId)) blockers.push(card.getBoundingClientRect());
-    }
-    const controls = this.root.querySelector("[data-controls]");
-    if (controls) blockers.push(controls.getBoundingClientRect());
-    blockers.push(...getFoundryUiBlockerRects());
-    return blockers;
+    return this.getBlockerRectsExcluding(new Set(items.map((item) => item.id)));
   }
 
   positionSelectionDockDuringDrag(items, positions, viewport, metrics) {
@@ -1154,10 +1122,6 @@ export class CharacterShowOverlay {
 
   setStageLayout(stageState) {
     return this.store.setStage(markStageLayoutChanged(stageState));
-  }
-
-  setSharedStage(stageState) {
-    return this.setStageLayout(stageState);
   }
 
   shouldShareOrganization() {
@@ -1286,8 +1250,17 @@ export class CharacterShowOverlay {
     return nextLocal;
   }
 
+  async toggleSpeaker(participant) {
+    const { id } = participant;
+    if (game.user?.isGM) return this.setStageSpeaker(this.store.stage.speakerId === id ? null : id);
+    if (!(await this.canPlayerSetSpeaker(participant))) {
+      return ui.notifications?.warn(game.i18n.localize("CHARACTER_SHOW.notifications.speakerNotOwned"));
+    }
+    const local = this.store.local;
+    return this.store.setLocal({ ...local, localSpeakerId: local.localSpeakerId === id ? null : id });
+  }
+
   async canPlayerSetSpeaker(participant) {
-    if (game.user?.isGM) return true;
     if (this.store.allowPlayerOwnedSpeaker === false) return false;
 
     const actor = await resolveParticipantActor(participant);
@@ -1434,7 +1407,6 @@ export class CharacterShowOverlay {
     if (!this.root) return;
     this.render();
     await this.clampControlsToViewport();
-    await this.clampParticipantsToViewport();
     this.applyUiSafeArea();
     this.positionSelectionDock();
   }
@@ -1445,49 +1417,13 @@ export class CharacterShowOverlay {
     const controls = this.root?.querySelector("[data-controls]");
     const rect = controls?.getBoundingClientRect();
     if (!rect || !rect.width) return;
-    const viewport = {
-      width: window.innerWidth || document.documentElement.clientWidth || 1,
-      height: window.innerHeight || document.documentElement.clientHeight || 1
-    };
+    const viewport = currentViewport();
     const maxX = Math.max(0, viewport.width - rect.width);
     const maxY = Math.max(0, viewport.height - rect.height);
     const x = clampPosition(position.x, 0, maxX);
     const y = clampPosition(position.y, 0, maxY);
     if (Math.abs(x - position.x) < 1 && Math.abs(y - position.y) < 1) return;
     await this.store.setLocal({ ...this.store.local, controlsPosition: { x, y } });
-  }
-
-  async clampParticipantsToViewport() {
-    const stage = this.store.stage;
-    const localState = this.store.local;
-    const viewport = {
-      width: window.innerWidth || document.documentElement.clientWidth || 1,
-      height: window.innerHeight || document.documentElement.clientHeight || 1
-    };
-
-    const cards = Array.from(this.root.querySelectorAll("[data-participant-id]"));
-    const dimensionFor = (id, effective) => {
-      const card = cards.find((entry) => entry.dataset.participantId === id);
-      const sizePx = this.sizeToPixels(effective.size, viewport);
-      return {
-        width: card?.offsetWidth || sizePx * PORTRAIT_IMAGE_RATIO,
-        height: card?.offsetHeight || sizePx
-      };
-    };
-
-    for (const participant of stage.participants) {
-      const effective = getEffectiveParticipant(participant, localState);
-      const card = cards.find((entry) => entry.dataset.participantId === participant.id);
-      if (!card) continue;
-      const { width, height } = dimensionFor(participant.id, effective);
-      const savedLeft = stageToScreenX(effective.x, viewport);
-      const savedTop = (effective.y / 100) * viewport.height;
-      const left = clampPosition(savedLeft, 0, Math.max(0, viewport.width - width));
-      const top = clampPosition(savedTop, 0, Math.max(0, viewport.height - height));
-
-      card.style.left = `${left.toFixed(2)}px`;
-      card.style.top = Math.abs(top - savedTop) >= 0.5 ? `${top}px` : `${effective.y}%`;
-    }
   }
 
   markNameRevealed(id) {
@@ -1576,10 +1512,7 @@ export class CharacterShowOverlay {
       right: Math.max(...rects.map((rect) => rect.right)),
       bottom: Math.max(...rects.map((rect) => rect.bottom))
     };
-    const viewport = {
-      width: window.innerWidth || document.documentElement.clientWidth || 1,
-      height: window.innerHeight || document.documentElement.clientHeight || 1
-    };
+    const viewport = currentViewport();
     const dockRect = dock.getBoundingClientRect();
     const gap = 12;
     const x = clampPosition((bounds.left + bounds.right) / 2 - dockRect.width / 2, 12, Math.max(12, viewport.width - dockRect.width - 12));
@@ -2258,39 +2191,6 @@ function rectFromPositionAndSize(position, size, viewport) {
     bottom: top + size.height,
     width: size.width,
     height: size.height
-  };
-}
-
-function projectedMoveRect(card, position) {
-  const current = card.getBoundingClientRect();
-  const viewport = {
-    width: window.innerWidth || document.documentElement.clientWidth || 1,
-    height: window.innerHeight || document.documentElement.clientHeight || 1
-  };
-  const left = stageToScreenX(position.x, viewport);
-  const top = (position.y / 100) * viewport.height;
-
-  return {
-    left,
-    top,
-    right: left + current.width,
-    bottom: top + current.height,
-    width: current.width,
-    height: current.height
-  };
-}
-
-function projectedRectFromPosition(baseRect, position, viewport) {
-  const left = stageToScreenX(position.x, viewport);
-  const top = (position.y / 100) * viewport.height;
-
-  return {
-    left,
-    top,
-    right: left + baseRect.width,
-    bottom: top + baseRect.height,
-    width: baseRect.width,
-    height: baseRect.height
   };
 }
 

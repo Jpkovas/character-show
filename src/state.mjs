@@ -252,7 +252,7 @@ function normalizeLocalParticipants(value = {}) {
   return Object.fromEntries(
     Object.entries(value)
       .map(([id, participant]) => [id, normalizeLocalParticipant(participant)])
-      .filter(([id, participant]) => typeof id === "string" && id && participant)
+      .filter(([id, participant]) => id && participant)
   );
 }
 
