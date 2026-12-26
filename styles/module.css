@@ -173,13 +173,6 @@
   padding-left: 7px;
 }
 
-.character-show-control-group.is-selection {
-  background: color-mix(in srgb, var(--character-show-accent) 8%, transparent);
-  border: 1px solid color-mix(in srgb, var(--character-show-accent) 18%, transparent);
-  border-radius: var(--character-show-radius-control);
-  padding: 3px;
-}
-
 .character-show-selection-dock {
   align-items: stretch;
   background: rgba(8, 10, 14, 0.86);
@@ -386,10 +379,6 @@
   min-width: 0;
   padding: 0 10px;
   width: 100%;
-}
-
-.character-show-control-group.is-selection button:not(.is-icon-only) {
-  max-width: 84px;
 }
 
 .character-show-arrange-options {

@@ -16,6 +16,7 @@ try {
 
   const cardCount = await page.locator(".character-show-card").count();
   assert.equal(cardCount, 3);
+  const firstSpeaker = await page.evaluate(() => globalThis.characterShowHarness.store.stage.speakerId);
 
   await assertVisibleText(page, "Character Show");
   await assertVisibleText(page, "Alpha");
@@ -23,6 +24,13 @@ try {
   await assertVisibleText(page, "Shrink");
   await assertVisibleText(page, "Grow");
   await assertVisibleText(page, "Minimize");
+
+  await page.locator("[data-participant-id='Actor.beta'] [data-action='speaker']").click({ position: { x: 66, y: 112 } });
+  const clicked = await page.evaluate(() => globalThis.characterShowHarness.store.stage);
+  assert.equal(firstSpeaker, "Actor.alpha");
+  assert.equal(clicked.speakerId, "Actor.beta");
+  assert.equal(clicked.layoutRevision, 0, "a click must not clear player layout overrides");
+  await resetHarnessState(page);
 
   const snapButton = page.getByRole("button", { name: "Snap" });
   await snapButton.focus();
@@ -73,8 +81,7 @@ try {
   await closeArrangePalette(page);
 
   await page.setViewportSize({ width: 390, height: 680 });
-  await page.waitForTimeout(260);
-  await page.waitForTimeout(180);
+  await page.waitForTimeout(440);
   const narrowCollapsedArrangePalette = await arrangePaletteMetrics(page, "click");
   assert.equal(narrowCollapsedArrangePalette.visible, true, "narrow collapsed toolbar should open the arrange palette on click");
   assert.ok(narrowCollapsedArrangePalette.panelTop >= narrowCollapsedArrangePalette.controlsBottom + 6, "narrow collapsed arrange palette should open below the full toolbar");
@@ -249,8 +256,7 @@ try {
     return {
       cardLeft: cardRect.left,
       dockLeft: dockRect.left,
-      transitionDuration: style.transitionDuration,
-      transitionProperty: style.transitionProperty
+      transitionDuration: style.transitionDuration
     };
   });
   assert.equal(liveDrag.transitionDuration, "0s", "selected group drag should not animate left/top behind the pointer");
@@ -306,7 +312,16 @@ try {
   assert.deepEqual(unsyncedAfter.stage, unsyncedBefore["Actor.alpha"], "disabled organization sync should not persist GM movement to the shared stage");
   assert.ok(unsyncedAfter.local.x > unsyncedBefore["Actor.alpha"].x + 4, "disabled organization sync should keep GM movement locally");
 
+  await page.waitForFunction(() => globalThis.characterShowHarness.overlay.suppressedClickId === null);
+  await toggleName(page, "Actor.alpha");
+  const localName = page.locator("[data-participant-id='Actor.alpha'] .character-show-name");
+  assert.equal(await localName.count(), 0);
+  await toggleName(page, "Actor.alpha");
+  assert.equal(await localName.count(), 1, "a second local toggle should restore the name");
+  assert.equal(await page.evaluate(() => globalThis.characterShowHarness.store.stage.participants[0].showName), true);
+
   await page.getByRole("button", { name: "Minimize" }).click();
+  assert.equal(await page.locator("[data-action^='resize-all']").count(), 0, "hide size controls when portraits are minimized");
   const minimizedState = await page.evaluate(() => {
     const store = globalThis.characterShowHarness.store;
     return {
@@ -398,7 +413,6 @@ try {
   assert.ok(revealedNames.every((name) => name === "Beta"), "only the toggled actor name should run the reveal animation");
 
   await page.evaluate(() => {
-    const store = globalThis.characterShowHarness.store;
     const nextStage = {
       version: 1,
       collapsed: false,
@@ -718,9 +732,10 @@ try {
     ]
   });
   const panelBefore = await page.evaluate(() => {
-    const gammaRect = document.querySelector("[data-participant-id='Actor.gamma']").getBoundingClientRect();
+    const gammaCard = document.querySelector("[data-participant-id='Actor.gamma']");
+    const gammaRect = gammaCard.getBoundingClientRect();
     const betaRect = document.querySelector("[data-participant-id='Actor.beta']").getBoundingClientRect();
-    return { left: gammaRect.left, right: gammaRect.right, betaLeft: betaRect.left };
+    return { left: gammaRect.left, betaLeft: betaRect.left, targetLeft: gammaCard.style.left };
   });
   await page.evaluate(() => {
     const sidebar = document.createElement("div");
@@ -733,7 +748,7 @@ try {
     return document.querySelector("[data-participant-id='Actor.gamma']").style.left;
   });
   assert.ok(
-    panelReaction.endsWith("px"),
+    panelReaction !== panelBefore.targetLeft,
     `portraits should start moving immediately when a panel expands, not after a long debounce (style.left ${panelReaction})`
   );
   await page.waitForTimeout(680);
@@ -818,7 +833,7 @@ try {
     const stored = globalThis.characterShowHarness.store.stage.participants.find((entry) => entry.id === "Actor.alpha");
     const horizontalGap = Math.max(beta.left - alpha.right, alpha.left - beta.right);
     const verticalGap = Math.max(beta.top - alpha.bottom, alpha.top - beta.bottom);
-    return { storedX: stored.x, gap: Math.max(0, Math.min(horizontalGap, verticalGap)) };
+    return { storedX: stored.x, gap: Math.hypot(Math.max(0, horizontalGap), Math.max(0, verticalGap)) };
   });
   assert.ok(dropOnTop.storedX > 25, `dropping a portrait onto another must settle beside it, never bounce back to the origin (stored x ${dropOnTop.storedX})`);
   assert.equal(await cardsOverlap(page, "Actor.alpha", "Actor.beta"), false, "the dropped portrait must not overlap the one underneath");
@@ -870,6 +885,11 @@ try {
   );
   assert.equal(ultrawideStored["Actor.alpha"], 30, "stage-space rendering must not rewrite the shared layout");
   assert.equal(ultrawideStored["Actor.beta"], 38, "stage-space rendering must not rewrite the shared layout");
+  await page.setViewportSize({ width: 960, height: 1080 });
+  await page.reload({ waitUntil: "networkidle" });
+  const edge = await page.locator("[data-participant-id='Actor.alpha']").boundingBox();
+  assert.ok(edge.x + edge.width > 0, "the first render on a narrow window must keep the speaker visible");
+  assert.equal((await stagePositions(page, ["Actor.alpha"]))["Actor.alpha"].x, 12);
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.waitForTimeout(820);
   // A second pointer never moves or drops a running drag, and a cancelled pointer (touch scroll, alert, lost focus)
@@ -1093,7 +1113,7 @@ async function cardsOverlap(page, firstId, secondId) {
   return page.evaluate(({ first, second }) => {
     const firstCard = document.querySelector(`[data-participant-id="${CSS.escape(first)}"]`);
     const secondCard = document.querySelector(`[data-participant-id="${CSS.escape(second)}"]`);
-    if (!firstCard || !secondCard) return false;
+    if (!firstCard || !secondCard) throw new Error(`Missing portrait: ${!firstCard ? first : second}`);
     const a = firstCard.getBoundingClientRect();
     const b = secondCard.getBoundingClientRect();
     return !(
@@ -1197,7 +1217,6 @@ async function stagePositions(page, ids) {
 
 async function resetHarnessState(page, options = {}) {
   await page.evaluate(async (resetOptions) => {
-    const store = globalThis.characterShowHarness.store;
     const harness = globalThis.characterShowHarness;
     await harness.write("syncOrganization", resetOptions.syncOrganization ?? true);
     const nextStage = {
